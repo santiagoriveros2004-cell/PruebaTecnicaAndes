@@ -1,0 +1,52 @@
+version: "3.9"
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: insightdb
+      POSTGRES_USER: insight_owner
+      POSTGRES_PASSWORD: ownerpass
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U insight_owner -d insightdb"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    build: .
+    command: >
+      sh -c "alembic upgrade head && python scripts/seed_db.py"
+    environment:
+      DATABASE_URL: postgresql://insight_owner:ownerpass@db:5432/insightdb
+      DATABASE_URL_RO: postgresql://ai_agent_ro:ropass@db:5432/insightdb
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./data:/app/data
+
+  api:
+    build: .
+    command: uvicorn src.main:app --host 0.0.0.0 --port 8000 --reload
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql://insight_owner:ownerpass@db:5432/insightdb
+      DATABASE_URL_RO: postgresql://ai_agent_ro:ropass@db:5432/insightdb
+      GROQ_API_KEY: ${GROQ_API_KEY}
+      LLM_MODEL: ${LLM_MODEL:-llama-3.3-70b-versatile}
+      ENV: production
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - ./data:/app/data
+
+volumes:
+  postgres_data:
